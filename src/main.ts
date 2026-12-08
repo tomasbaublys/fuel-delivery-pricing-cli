@@ -1,10 +1,16 @@
 import { join } from 'node:path';
-import { DEFAULT_CONFIG, type PricingConfig } from './config.js';
+import { DEFAULT_CONFIG, withWhatIf, type PricingConfig } from './config.js';
+import { compareDates, parseDate, type CalendarDate } from './domain/calendar.js';
+import { summarizeRange } from './domain/dateRange.js';
+import { parseNonNegativeDecimal } from './domain/numberInput.js';
 import { calculateDelivery } from './domain/pricing.js';
 import type { Shipment } from './domain/types.js';
 import { validateShipments } from './domain/validation.js';
 import { readJsonArray, writeOutputFile } from './io/files.js';
-import { errorReport, priceReport, type PricedShipment } from './reports.js';
+import { createLineReader, type LineReader } from './io/lineReader.js';
+import { askUntilValid, type ParseResult } from './io/prompts.js';
+import type { Dec } from './money.js';
+import { errorReport, priceReport, rangeReport, type PricedShipment } from './reports.js';
 
 function priceAll(shipments: readonly Shipment[], config: PricingConfig): PricedShipment[] {
   const rows: PricedShipment[] = [];
@@ -14,24 +20,69 @@ function priceAll(shipments: readonly Shipment[], config: PricingConfig): Priced
   return rows;
 }
 
-function main(): void {
+function write(text: string): void {
+  process.stdout.write(text);
+}
+
+function parseRate(line: string): ParseResult<Dec> {
+  const value = parseNonNegativeDecimal(line);
+  if (value === null) return { ok: false, error: 'Error: please enter a number that is 0 or more.' };
+  return { ok: true, value };
+}
+
+function parseDateAnswer(line: string): ParseResult<CalendarDate> {
+  const date = parseDate(line);
+  if (date === null) return { ok: false, error: 'Error: please enter a real date as YYYY-MM-DD or DD/MM/YYYY.' };
+  return { ok: true, value: date };
+}
+
+function parseEndDate(start: CalendarDate): (line: string) => ParseResult<CalendarDate> {
+  return (line) => {
+    const result = parseDateAnswer(line);
+    if (result.ok && compareDates(result.value, start) < 0) {
+      return { ok: false, error: 'Error: End Date must not be before Start Date.' };
+    }
+    return result;
+  };
+}
+
+async function run(reader: LineReader): Promise<void> {
   const workDir = process.cwd();
   const outputDir = join(workDir, 'output');
   const config = DEFAULT_CONFIG;
 
+  // Task 1 and errors: written before any question, so they exist even if input runs out.
   const rawShipments = readJsonArray(join(workDir, 'shipments.json'));
   const { accepted, rejected } = validateShipments(rawShipments);
-
   writeOutputFile(outputDir, 'errors.csv', errorReport(config, rejected));
-
   const task1 = priceAll(accepted, config);
   writeOutputFile(outputDir, 'task1.csv', priceReport(config, task1));
+
+  // Task 2: what-if prices.
+  const vatPercent = await askUntilValid(reader, 'Enter custom VAT rate for Private clients (%): ', parseRate, write);
+  const gasolineExcise = await askUntilValid(reader, 'Enter custom Excise rate for Gasoline: ', parseRate, write);
+  const task2 = priceAll(accepted, withWhatIf(config, vatPercent, gasolineExcise));
+  writeOutputFile(outputDir, 'task2.csv', priceReport(config, task2));
+
+  // Bonus 1: date range over Task 2 results. A bad End is asked again; Start is kept.
+  const start = await askUntilValid(reader, 'Enter Start Date: ', parseDateAnswer, write);
+  const end = await askUntilValid(reader, 'Enter End Date: ', parseEndDate(start), write);
+  writeOutputFile(outputDir, 'bonus1.csv', rangeReport(config, summarizeRange(task2, start, end)));
+
+  write('\nDone. Results are in the output folder.\n');
 }
 
-try {
-  main();
-} catch (error) {
-  const message = error instanceof Error ? error.message : String(error);
-  console.error(`Error: ${message}`);
-  process.exitCode = 1;
+async function main(): Promise<void> {
+  const reader = createLineReader(process.stdin);
+  try {
+    await run(reader);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`Error: ${message}`);
+    process.exitCode = 1;
+  } finally {
+    reader.close();
+  }
 }
+
+await main();

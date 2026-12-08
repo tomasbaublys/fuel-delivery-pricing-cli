@@ -1,4 +1,5 @@
 import type { PricingConfig } from './config.js';
+import type { RangeSummary } from './domain/dateRange.js';
 import type { PriceBreakdown, RejectedRecord, Shipment } from './domain/types.js';
 import { toCsv } from './io/csv.js';
 import { formatMoney } from './money.js';
@@ -10,6 +11,7 @@ export interface PricedShipment {
 
 const PRICE_HEADER = ['ShipmentID', 'NetFuelPrice', 'LogisticsCost', 'TotalTax', 'GrandTotal'];
 const ERROR_HEADER = ['ShipmentID', 'ErrorCode'];
+const RANGE_HEADER = ['ShipmentCount', 'MostExpensiveID', 'TotalVAT'];
 
 /** task1.csv / task2.csv content. */
 export function priceReport(config: PricingConfig, rows: readonly PricedShipment[]): string {
@@ -24,6 +26,12 @@ export function priceReport(config: PricingConfig, rows: readonly PricedShipment
     ]);
   }
   return toCsv(config.authorName, PRICE_HEADER, lines);
+}
+
+/** bonus1.csv content; an empty range is written as 0,N/A,0.00. */
+export function rangeReport(config: PricingConfig, summary: RangeSummary): string {
+  const row = [String(summary.count), summary.mostExpensiveId ?? 'N/A', formatMoney(summary.totalVat)];
+  return toCsv(config.authorName, RANGE_HEADER, [row]);
 }
 
 /** errors.csv content. */
