@@ -29,8 +29,6 @@ printf "25\n0.52\n2024-01-01\n2024-01-31\n" | npm start
 "25","0.52","2024-01-01","2024-01-31" | npm start
 ```
 
-To run from a different data folder, start it from that folder: `npm --prefix /path/to/this/repo start`.
-
 Other commands: `npm test` (Vitest unit tests) and `npm run typecheck`.
 
 The repo has an `.npmrc` with `legacy-peer-deps=true`. It avoids a crash in some npm 11 versions when installing Vitest 4, and does not change the runtime code.
