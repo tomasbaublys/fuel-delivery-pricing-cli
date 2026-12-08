@@ -1,0 +1,24 @@
+{
+  "name": "fuel-delivery-pricing",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CLI that prices fuel deliveries from shipments.json and writes CSV reports",
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "decimal.js": "^10.6.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.12"
+  }
+}
