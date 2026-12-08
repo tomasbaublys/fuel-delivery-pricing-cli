@@ -6,16 +6,54 @@ import { parseNonNegativeDecimal } from './domain/numberInput.js';
 import { calculateDelivery } from './domain/pricing.js';
 import type { Shipment } from './domain/types.js';
 import { validateShipments } from './domain/validation.js';
-import { readJsonArray, writeOutputFile } from './io/files.js';
+import { calculateLateInterest, matchPayments } from './domain/lateInterest.js';
+import { readJsonArray, readOptionalJsonArray, writeOutputFile } from './io/files.js';
 import { createLineReader, type LineReader } from './io/lineReader.js';
 import { askUntilValid, type ParseResult } from './io/prompts.js';
 import type { Dec } from './money.js';
-import { errorReport, priceReport, rangeReport, type PricedShipment } from './reports.js';
+import {
+  errorReport,
+  lateInterestReport,
+  priceReport,
+  rangeReport,
+  type LateInterestRow,
+  type PricedShipment,
+} from './reports.js';
 
 function priceAll(shipments: readonly Shipment[], config: PricingConfig): PricedShipment[] {
   const rows: PricedShipment[] = [];
   for (const shipment of shipments) {
     rows.push({ shipment, price: calculateDelivery(shipment, config) });
+  }
+  return rows;
+}
+
+/** A missing payments file means "nothing paid"; a broken one is reported but does not stop the run. */
+function readPayments(path: string): unknown[] {
+  try {
+    return readOptionalJsonArray(path);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`Warning: could not read payments (${message}); treating every delivery as unpaid.`);
+    return [];
+  }
+}
+
+function buildLateInterestRows(
+  task1: readonly PricedShipment[],
+  rawPayments: readonly unknown[],
+  config: PricingConfig,
+): LateInterestRow[] {
+  const acceptedIds = new Set<string>();
+  for (const { shipment } of task1) {
+    acceptedIds.add(shipment.id);
+  }
+  const paidDates = matchPayments(rawPayments, acceptedIds);
+
+  const rows: LateInterestRow[] = [];
+  for (const { shipment, price } of task1) {
+    const paidDate = paidDates.get(shipment.id) ?? null;
+    rows.push({ id: shipment.id, interest: calculateLateInterest(shipment.date, price.grandTotal, paidDate, config) });
   }
   return rows;
 }
@@ -57,6 +95,10 @@ async function run(reader: LineReader): Promise<void> {
   writeOutputFile(outputDir, 'errors.csv', errorReport(config, rejected));
   const task1 = priceAll(accepted, config);
   writeOutputFile(outputDir, 'task1.csv', priceReport(config, task1));
+
+  // Bonus 2: needs only Task 1 and asks nothing, so it is written before any question.
+  const lateRows = buildLateInterestRows(task1, readPayments(join(workDir, 'payments.json')), config);
+  writeOutputFile(outputDir, 'bonus2.csv', lateInterestReport(config, lateRows));
 
   // Task 2: what-if prices.
   const vatPercent = await askUntilValid(reader, 'Enter custom VAT rate for Private clients (%): ', parseRate, write);
